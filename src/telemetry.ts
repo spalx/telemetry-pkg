@@ -36,6 +36,9 @@ function createSdk(endpointBase: string, serviceName: string | undefined, ignore
     require('@opentelemetry/exporter-metrics-otlp-proto') as typeof import('@opentelemetry/exporter-metrics-otlp-proto');
   const { PeriodicExportingMetricReader } =
     require('@opentelemetry/sdk-metrics') as typeof import('@opentelemetry/sdk-metrics');
+  const { OTLPLogExporter } =
+    require('@opentelemetry/exporter-logs-otlp-proto') as typeof import('@opentelemetry/exporter-logs-otlp-proto');
+  const { BatchLogRecordProcessor } = require('@opentelemetry/sdk-logs') as typeof import('@opentelemetry/sdk-logs');
   const { HttpInstrumentation } =
     require('@opentelemetry/instrumentation-http') as typeof import('@opentelemetry/instrumentation-http');
   const { ExpressInstrumentation } =
@@ -50,6 +53,8 @@ function createSdk(endpointBase: string, serviceName: string | undefined, ignore
     require('@opentelemetry/instrumentation-kafkajs') as typeof import('@opentelemetry/instrumentation-kafkajs');
   const { RuntimeNodeInstrumentation } =
     require('@opentelemetry/instrumentation-runtime-node') as typeof import('@opentelemetry/instrumentation-runtime-node');
+  const { WinstonInstrumentation } =
+    require('@opentelemetry/instrumentation-winston') as typeof import('@opentelemetry/instrumentation-winston');
 
   const ignored = new Set(ignoredIncomingPaths);
   const endpoint = endpointBase.replace(/\/+$/, '');
@@ -58,6 +63,7 @@ function createSdk(endpointBase: string, serviceName: string | undefined, ignore
     serviceName: serviceName || undefined,
     // Passed explicitly, since the env given to startTelemetry may not be process.env.
     traceExporter: new OTLPTraceExporter({ url: `${endpoint}/v1/traces` }),
+    logRecordProcessors: [new BatchLogRecordProcessor({ exporter: new OTLPLogExporter({ url: `${endpoint}/v1/logs` }) })],
     metricReaders: [
       new PeriodicExportingMetricReader({ exporter: new OTLPMetricExporter({ url: `${endpoint}/v1/metrics` }) }),
     ],
@@ -71,6 +77,8 @@ function createSdk(endpointBase: string, serviceName: string | undefined, ignore
       new IORedisInstrumentation(),
       new KafkaJsInstrumentation(),
       new RuntimeNodeInstrumentation(),
+      // Correlation would add trace ids to every console and file line; the log records get them from the context.
+      new WinstonInstrumentation({ disableLogCorrelation: true }),
     ],
   });
 }
