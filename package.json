@@ -1,6 +1,6 @@
 {
   "name": "@spalx/telemetry-pkg",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Starts OpenTelemetry tracing and metrics for a Node service, configured from the standard OTEL_* variables.",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
@@ -23,6 +23,7 @@
     "prepare": "npm run build"
   },
   "dependencies": {
+    "@opentelemetry/api": "1.10.0",
     "@opentelemetry/exporter-metrics-otlp-proto": "0.302.0",
     "@opentelemetry/exporter-trace-otlp-proto": "0.302.0",
     "@opentelemetry/instrumentation-express": "0.74.1",

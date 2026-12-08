@@ -26,6 +26,7 @@ startTelemetry(process.env, { ignoredIncomingPaths: ['/health', '/ready'] });
 ```
 
 `startTelemetry` returns the running SDK, or `undefined` when telemetry is off.
+`flushTelemetry(telemetry)` sends what is still queued and stops it, and never throws.
 
 ---
 
@@ -52,9 +53,10 @@ interval and so on). When telemetry is off, the SDK is not even loaded.
 - Incoming requests to `/health` make no span by default; pass `ignoredIncomingPaths` to change
   that list.
 
-Export failures are silent and never affect the service. Spans that can't be delivered are dropped
-once the SDK's bounded queue is full. On `SIGTERM` or `SIGINT` the queued telemetry is flushed. If
-nothing else handles the signal, it is raised again afterwards, so the process still exits.
+Export failures are silent and never affect the service; set `OTEL_LOG_LEVEL=debug` to see them.
+Spans that can't be delivered are dropped once the SDK's bounded queue is full. On `SIGTERM` or
+`SIGINT` the queued telemetry is flushed. If nothing else handles the signal, it is raised again
+afterwards, so the process still exits.
 
 ---
 

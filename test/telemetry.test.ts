@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { createServer, request, type IncomingMessage, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { createRequire } from 'node:module';
-import { isTelemetryEnabled, startTelemetry } from '../dist/index.js';
+import { flushTelemetry, isTelemetryEnabled, startTelemetry } from '../dist/index.js';
 
 interface Export {
   path: string;
@@ -121,6 +121,29 @@ describe('startTelemetry when on', () => {
     assert.ok(
       exports.some((e) => e.path === '/v1/metrics'),
       'no metric export reached the collector',
+    );
+  });
+});
+
+describe('flushTelemetry', () => {
+  it('reports a failed flush to the OpenTelemetry diagnostic logger instead of throwing', async () => {
+    const { diag, DiagLogLevel } = cjsRequire('@opentelemetry/api') as typeof import('@opentelemetry/api');
+    const reported: unknown[][] = [];
+    const capture = (...args: unknown[]): void => {
+      reported.push(args);
+    };
+    diag.setLogger(
+      { error: capture, warn: capture, info: capture, debug: capture, verbose: capture },
+      DiagLogLevel.ALL,
+    );
+    const failure = new Error('collector unreachable');
+
+    await flushTelemetry({ shutdown: () => Promise.reject(failure) });
+
+    diag.disable();
+    assert.ok(
+      reported.some((args) => args.includes(failure)),
+      'the failure was not reported to the diagnostic logger',
     );
   });
 });

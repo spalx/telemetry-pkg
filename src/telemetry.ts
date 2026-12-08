@@ -1,18 +1,8 @@
 import type { IncomingMessage } from 'node:http';
 import type { NodeSDK } from '@opentelemetry/sdk-node';
-
-export interface TelemetryOptions {
-  /** Paths of incoming HTTP requests that make no span, matched without the query string. */
-  ignoredIncomingPaths?: string[];
-}
-
-export interface Telemetry {
-  /** Sends what is still queued and stops the SDK. */
-  shutdown(): Promise<void>;
-}
-
-const DEFAULT_IGNORED_INCOMING_PATHS = ['/health'];
-const SHUTDOWN_SIGNALS: NodeJS.Signals[] = ['SIGTERM', 'SIGINT'];
+import { DEFAULT_IGNORED_INCOMING_PATHS } from './constants/telemetry.constants';
+import type { Telemetry, TelemetryOptions } from './interfaces/telemetry.interface';
+import { flushOnShutdownSignals } from './shutdown';
 
 export function isTelemetryEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
   if (!env.OTEL_EXPORTER_OTLP_ENDPOINT) {
@@ -21,27 +11,24 @@ export function isTelemetryEnabled(env: NodeJS.ProcessEnv = process.env): boolea
   return env.OTEL_SDK_DISABLED?.trim().toLowerCase() !== 'true';
 }
 
-/**
- * Starts tracing and metrics when an OTLP endpoint is configured, and does nothing otherwise.
- * Call it before anything loads the libraries it instruments.
- */
+// Call it before anything loads the libraries it instruments.
 export function startTelemetry(
   env: NodeJS.ProcessEnv = process.env,
   options: TelemetryOptions = {},
 ): Telemetry | undefined {
-  if (!isTelemetryEnabled(env)) {
+  const endpoint = env.OTEL_EXPORTER_OTLP_ENDPOINT;
+  if (!endpoint || !isTelemetryEnabled(env)) {
     return undefined;
   }
 
   // Loaded only here, so a process with telemetry off never loads the SDK.
-  const sdk = createSdk(env, options.ignoredIncomingPaths ?? DEFAULT_IGNORED_INCOMING_PATHS);
+  const sdk = createSdk(endpoint, env.OTEL_SERVICE_NAME, options.ignoredIncomingPaths ?? DEFAULT_IGNORED_INCOMING_PATHS);
   sdk.start();
   flushOnShutdownSignals(sdk);
   return sdk;
 }
 
-function createSdk(env: NodeJS.ProcessEnv, ignoredIncomingPaths: string[]): NodeSDK {
-  /* eslint-disable @typescript-eslint/no-require-imports */
+function createSdk(endpointBase: string, serviceName: string | undefined, ignoredIncomingPaths: string[]): NodeSDK {
   const { NodeSDK } = require('@opentelemetry/sdk-node') as typeof import('@opentelemetry/sdk-node');
   const { OTLPTraceExporter } =
     require('@opentelemetry/exporter-trace-otlp-proto') as typeof import('@opentelemetry/exporter-trace-otlp-proto');
@@ -63,14 +50,13 @@ function createSdk(env: NodeJS.ProcessEnv, ignoredIncomingPaths: string[]): Node
     require('@opentelemetry/instrumentation-kafkajs') as typeof import('@opentelemetry/instrumentation-kafkajs');
   const { RuntimeNodeInstrumentation } =
     require('@opentelemetry/instrumentation-runtime-node') as typeof import('@opentelemetry/instrumentation-runtime-node');
-  /* eslint-enable @typescript-eslint/no-require-imports */
 
   const ignored = new Set(ignoredIncomingPaths);
-  const endpoint = env.OTEL_EXPORTER_OTLP_ENDPOINT!.replace(/\/+$/, '');
+  const endpoint = endpointBase.replace(/\/+$/, '');
 
   return new NodeSDK({
-    serviceName: env.OTEL_SERVICE_NAME || undefined,
-    // Passed explicitly, since the env given here may not be process.env.
+    serviceName: serviceName || undefined,
+    // Passed explicitly, since the env given to startTelemetry may not be process.env.
     traceExporter: new OTLPTraceExporter({ url: `${endpoint}/v1/traces` }),
     metricReaders: [
       new PeriodicExportingMetricReader({ exporter: new OTLPMetricExporter({ url: `${endpoint}/v1/metrics` }) }),
@@ -91,24 +77,4 @@ function createSdk(env: NodeJS.ProcessEnv, ignoredIncomingPaths: string[]): Node
 
 function pathOf(url: string | undefined): string {
   return (url ?? '').split('?')[0];
-}
-
-// The application decides when the process exits; this only gives queued telemetry its chance to leave first.
-// When nothing else handles the signal, it is raised again after the flush, so the process still ends.
-function flushOnShutdownSignals(sdk: NodeSDK): void {
-  for (const signal of SHUTDOWN_SIGNALS) {
-    const onSignal = (): void => {
-      const alone = process.listenerCount(signal) === 1;
-      process.removeListener(signal, onSignal);
-      sdk
-        .shutdown()
-        .catch(() => undefined)
-        .finally(() => {
-          if (alone) {
-            process.kill(process.pid, signal);
-          }
-        });
-    };
-    process.on(signal, onSignal);
-  }
 }
