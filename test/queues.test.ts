@@ -1,0 +1,137 @@
+import { describe, it, before } from 'node:test';
+import assert from 'node:assert/strict';
+import { EventEmitter } from 'node:events';
+import { createRequire } from 'node:module';
+import { observeQueue, observeRedis, observeWorker } from '../dist/index.js';
+
+// The CommonJS loader the package and the SDK are loaded through.
+const cjsRequire = createRequire(`${process.cwd()}/`);
+const { metrics } = cjsRequire('@opentelemetry/api') as typeof import('@opentelemetry/api');
+const { MeterProvider, MetricReader } = cjsRequire(
+  '@opentelemetry/sdk-metrics'
+) as typeof import('@opentelemetry/sdk-metrics');
+
+class TestReader extends MetricReader {
+  protected async onForceFlush(): Promise<void> {}
+  protected async onShutdown(): Promise<void> {}
+}
+
+interface Point {
+  attributes: Record<string, unknown>;
+  value: unknown;
+}
+
+const reader = new TestReader();
+
+async function points(metricName: string): Promise<Point[]> {
+  const { resourceMetrics } = await reader.collect();
+  const found = resourceMetrics.scopeMetrics
+    .flatMap((scope) => scope.metrics)
+    .filter((metric) => metric.descriptor.name === metricName);
+  return found.flatMap((metric) =>
+    metric.dataPoints.map((point) => ({ attributes: point.attributes, value: point.value }))
+  );
+}
+
+function pointFor(all: Point[], attributes: Record<string, unknown>): Point | undefined {
+  return all.find((point) => Object.entries(attributes).every(([key, value]) => point.attributes[key] === value));
+}
+
+function fakeQueue(name: string, counts: Record<string, number>): { name: string; getJobCounts: () => Promise<Record<string, number>> } {
+  return { name, getJobCounts: async () => counts };
+}
+
+class FakeWorker extends EventEmitter {
+  readonly name: string;
+
+  constructor(name: string) {
+    super();
+    this.name = name;
+  }
+}
+
+before(() => {
+  process.env.OTEL_EXPORTER_OTLP_ENDPOINT = 'http://127.0.0.1:4318';
+  metrics.setGlobalMeterProvider(new MeterProvider({ readers: [reader] }));
+});
+
+describe('observeQueue', () => {
+  it('reports each state of each queue', async () => {
+    observeQueue(fakeQueue('charges', { waiting: 3, active: 1, delayed: 2, prioritized: 0, paused: 0 }));
+    observeQueue(fakeQueue('reports', { waiting: 0, active: 0, delayed: 0, prioritized: 5, paused: 1 }));
+
+    const all = await points('bullmq.queue.jobs');
+
+    assert.equal(pointFor(all, { queue: 'charges', state: 'waiting' })?.value, 3);
+    assert.equal(pointFor(all, { queue: 'charges', state: 'active' })?.value, 1);
+    assert.equal(pointFor(all, { queue: 'charges', state: 'delayed' })?.value, 2);
+    assert.equal(pointFor(all, { queue: 'reports', state: 'prioritized' })?.value, 5);
+    assert.equal(pointFor(all, { queue: 'reports', state: 'paused' })?.value, 1);
+  });
+
+  it('skips a queue it cannot read, and still reports the others', async () => {
+    observeQueue({ name: 'unreachable', getJobCounts: () => Promise.reject(new Error('connection lost')) });
+    observeQueue(fakeQueue('healthy', { waiting: 4, active: 0, delayed: 0, prioritized: 0, paused: 0 }));
+
+    const all = await points('bullmq.queue.jobs');
+
+    assert.equal(pointFor(all, { queue: 'unreachable' }), undefined);
+    assert.equal(pointFor(all, { queue: 'healthy', state: 'waiting' })?.value, 4);
+  });
+});
+
+describe('observeWorker', () => {
+  it('counts completed, retried and failed attempts, and records their durations', async () => {
+    const worker = new FakeWorker('sync');
+    observeWorker(worker);
+    const started = Date.now() - 1000;
+
+    worker.emit('completed', { name: 'push', attemptsMade: 1, opts: { attempts: 0 }, processedOn: started, finishedOn: started + 250 });
+    worker.emit('failed', { name: 'push', attemptsMade: 1, opts: { attempts: 3 }, processedOn: started }, new Error('timeout'));
+    worker.emit('failed', { name: 'push', attemptsMade: 3, opts: { attempts: 3 }, processedOn: started, finishedOn: started + 40 }, new Error('timeout'));
+    worker.emit('failed', { name: 'single', attemptsMade: 1, opts: {}, processedOn: started, finishedOn: started + 5 }, new Error('bad input'));
+
+    const processed = await points('bullmq.jobs.processed');
+    assert.equal(pointFor(processed, { queue: 'sync', job_name: 'push', outcome: 'completed' })?.value, 1);
+    assert.equal(pointFor(processed, { queue: 'sync', job_name: 'push', outcome: 'retried' })?.value, 1);
+    assert.equal(pointFor(processed, { queue: 'sync', job_name: 'push', outcome: 'failed' })?.value, 1);
+    assert.equal(pointFor(processed, { queue: 'sync', job_name: 'single', outcome: 'failed' })?.value, 1);
+
+    const durations = await points('bullmq.job.duration');
+    const completed = pointFor(durations, { queue: 'sync', job_name: 'push', outcome: 'completed' })?.value as { sum: number; count: number };
+    assert.equal(completed.count, 1);
+    assert.equal(completed.sum, 0.25);
+    const retried = pointFor(durations, { queue: 'sync', job_name: 'push', outcome: 'retried' })?.value as { sum: number };
+    assert.ok(retried.sum >= 1, 'a retried attempt without finishedOn lasts until now');
+  });
+
+  it('ignores a failure event without a job', async () => {
+    const worker = new FakeWorker('orphans');
+    observeWorker(worker);
+
+    assert.doesNotThrow(() => worker.emit('failed', undefined, new Error('stalled')));
+    assert.equal(pointFor(await points('bullmq.jobs.processed'), { queue: 'orphans' }), undefined);
+  });
+});
+
+describe('observeRedis', () => {
+  const memory = 'used_memory:1000\r\nused_memory_human:1000B\r\nmaxmemory:4000\r\n';
+  const stats = 'total_connections_received:9\r\nevicted_keys:7\r\n';
+
+  it('reports memory used, its limit and evicted keys, once per name', async () => {
+    const client = { info: async (section: string) => (section === 'memory' ? memory : stats) };
+    observeRedis('bull', async () => client);
+    observeRedis('bull', async () => client);
+
+    const used = await points('redis.memory.used');
+    assert.deepEqual(used.filter((point) => point.attributes.redis === 'bull').map((point) => point.value), [1000]);
+    assert.equal(pointFor(await points('redis.memory.max'), { redis: 'bull' })?.value, 4000);
+    assert.equal(pointFor(await points('redis.keys.evicted'), { redis: 'bull' })?.value, 7);
+  });
+
+  it('skips a Redis it cannot reach', async () => {
+    observeRedis('down', () => Promise.reject(new Error('connection refused')));
+
+    assert.equal(pointFor(await points('redis.memory.used'), { redis: 'down' }), undefined);
+  });
+});

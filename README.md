@@ -61,6 +61,37 @@ Spans that can't be delivered are dropped once the SDK's bounded queue is full. 
 `SIGINT` the queued telemetry is flushed. If nothing else handles the signal, it is raised again
 afterwards, so the process still exits.
 
+## Queues and Redis
+
+Three helpers report job queues and their Redis through the same metrics. They depend on no queue or
+Redis library: any object of the right shape works, BullMQ's `Queue` and `Worker` included. With
+telemetry off they do nothing and load nothing.
+
+```ts
+import { observeQueue, observeRedis, observeWorker } from '@spalx/telemetry-pkg';
+
+const queue = new Queue('charges', { connection });
+observeQueue(queue);
+observeRedis('bull', () => queue.getBackend().client);
+
+const worker = new Worker('charges', processor, { connection });
+observeWorker(worker);
+```
+
+| Metric | Type | Attributes |
+|---|---|---|
+| `bullmq.queue.jobs` | gauge, read at each export | `queue`, `state`: `waiting`, `active`, `delayed`, `prioritized`, `paused` |
+| `bullmq.jobs.processed` | counter | `queue`, `job_name`, `outcome`: `completed`, `retried` (attempts left) or `failed` (last attempt) |
+| `bullmq.job.duration` | histogram, seconds, 10 ms to 30 min | as above |
+| `redis.memory.used`, `redis.memory.max` | gauges, bytes; `max` 0 means no limit | `redis` |
+| `redis.keys.evicted` | counter | `redis` |
+
+- **Failures are counted as they happen,** so they're counted even when failed jobs are removed from
+  Redis at once.
+- **`observeRedis` is idempotent by name,** so every queue sharing one Redis can call it.
+- **A read that fails, or takes over 5 seconds, is skipped for that export.** It's reported to the
+  OpenTelemetry diagnostic logger, and never reaches the queue, the worker or the process.
+
 ---
 
 ## Tests
