@@ -1,7 +1,19 @@
-/** A queue whose jobs can be counted per state, such as a BullMQ `Queue`. */
+/** A repeating job's schedule, such as BullMQ's `JobSchedulerJson`. `next` is epoch milliseconds. */
+export interface JobSchedulerInfo {
+  readonly key: string;
+  readonly id?: string | null;
+  readonly name: string;
+  readonly next?: number;
+}
+
+/**
+ * A queue whose jobs can be counted per state, such as a BullMQ `Queue`. One that can list its job schedulers has
+ * their next runs reported too.
+ */
 export interface ObservableQueue {
   readonly name: string;
   getJobCounts(...states: string[]): Promise<Record<string, number>>;
+  getJobSchedulers?(): Promise<JobSchedulerInfo[]>;
 }
 
 /** What a finished job attempt carries, such as a BullMQ `Job`. Times are epoch milliseconds. */

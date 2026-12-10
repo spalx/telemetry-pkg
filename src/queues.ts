@@ -1,11 +1,18 @@
 import type { Counter, Histogram, ObservableGauge } from '@opentelemetry/api';
 import { JOB_DURATION_BUCKETS_SECONDS, METER_NAME, QUEUE_STATES } from './constants/queue.constants';
-import type { FinishedJob, JobOutcome, ObservableQueue, ObservableWorker } from './interfaces/queue.interface';
+import type {
+  FinishedJob,
+  JobOutcome,
+  JobSchedulerInfo,
+  ObservableQueue,
+  ObservableWorker,
+} from './interfaces/queue.interface';
 import { otelApi } from './otel-api';
 import { isTelemetryEnabled } from './telemetry';
 import { withTimeout } from './timeout';
 
 let queueJobsGauge: ObservableGauge | undefined;
+let schedulerNextRunGauge: ObservableGauge | undefined;
 let jobsProcessedCounter: Counter | undefined;
 let jobDurationHistogram: Histogram | undefined;
 
@@ -17,7 +24,40 @@ function getQueueJobsGauge(): ObservableGauge {
   return queueJobsGauge;
 }
 
-/** Reports the queue's jobs per state at every metric export, as `bullmq.queue.jobs` {queue, state}. */
+function getSchedulerNextRunGauge(): ObservableGauge {
+  schedulerNextRunGauge ??= otelApi()
+    .metrics.getMeter(METER_NAME)
+    .createObservableGauge('bullmq.job_scheduler.next_run.timestamp', {
+      description: "When a job scheduler's next job is due, in Unix time",
+      unit: 's',
+    });
+  return schedulerNextRunGauge;
+}
+
+function observeJobSchedulers(queue: string, listSchedulers: () => Promise<JobSchedulerInfo[]>): void {
+  getSchedulerNextRunGauge().addCallback(async (result) => {
+    try {
+      const schedulers = await withTimeout(listSchedulers());
+      for (const scheduler of schedulers) {
+        if (typeof scheduler.next === 'number' && Number.isFinite(scheduler.next)) {
+          result.observe(scheduler.next / 1000, {
+            queue,
+            scheduler: scheduler.id ?? scheduler.key,
+            job_name: scheduler.name,
+          });
+        }
+      }
+    } catch (error) {
+      otelApi().diag.warn(`telemetry: could not list the job schedulers of queue ${queue}`, error);
+    }
+  });
+}
+
+/**
+ * Reports the queue's jobs per state at every metric export, as `bullmq.queue.jobs` {queue, state}. A queue that can
+ * list its job schedulers also has each one's next run reported, as `bullmq.job_scheduler.next_run.timestamp`
+ * {queue, scheduler, job_name}, in seconds.
+ */
 export function observeQueue(queue: ObservableQueue): void {
   if (!isTelemetryEnabled()) {
     return;
@@ -32,6 +72,10 @@ export function observeQueue(queue: ObservableQueue): void {
       otelApi().diag.warn(`telemetry: could not count the jobs of queue ${queue.name}`, error);
     }
   });
+  const listSchedulers = queue.getJobSchedulers?.bind(queue);
+  if (listSchedulers) {
+    observeJobSchedulers(queue.name, listSchedulers);
+  }
 }
 
 function outcomeOfFailure(job: FinishedJob): JobOutcome {

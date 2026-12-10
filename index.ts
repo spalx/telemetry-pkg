@@ -5,6 +5,7 @@ export { observeRedis } from './src/redis';
 export type { Telemetry, TelemetryOptions } from './src/interfaces/telemetry.interface';
 export type {
   FinishedJob,
+  JobSchedulerInfo,
   JobOutcome,
   ObservableQueue,
   ObservableWorker,

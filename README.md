@@ -88,9 +88,13 @@ observeWorker(worker);
 | `bullmq.queue.jobs` | gauge, read at each export | `queue`, `state`: `waiting`, `active`, `delayed`, `prioritized`, `paused` |
 | `bullmq.jobs.processed` | counter | `queue`, `job_name`, `outcome`: `completed`, `retried` (attempts left) or `failed` (last attempt) |
 | `bullmq.job.duration` | histogram, seconds, 10 ms to 30 min | as above |
+| `bullmq.job_scheduler.next_run.timestamp` | gauge, Unix seconds, read at each export | `queue`, `scheduler` (its id), `job_name` |
 | `redis.memory.used`, `redis.memory.max` | gauges, bytes; `max` 0 means no limit | `redis` |
 | `redis.keys.evicted` | counter | `redis` |
 
+- **A job scheduler's next run** is reported for a queue that has `getJobSchedulers()`, as BullMQ's `Queue` does.
+  BullMQ sets it when a worker takes the scheduler's current job, so a next run that stays in the past means no
+  worker took it. A scheduler without a next run is left out.
 - **Failures are counted as they happen,** so they're counted even when failed jobs are removed from
   Redis at once.
 - **`observeRedis` is idempotent by name,** so every queue sharing one Redis can call it.

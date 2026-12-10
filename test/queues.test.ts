@@ -80,6 +80,56 @@ describe('observeQueue', () => {
   });
 });
 
+describe('observeQueue job schedulers', () => {
+  const NEXT_MS = Date.UTC(2026, 11, 10, 10, 30);
+
+  it("reports each scheduler's next run in seconds, with its queue, id and job name", async () => {
+    observeQueue({
+      ...fakeQueue('sweeps', {}),
+      getJobSchedulers: async () => [
+        { key: 'recurring-scheduler', id: 'recurring-scheduler', name: 'execute-recurring', next: NEXT_MS },
+        { key: 'legacy-key', name: 'timeout', next: NEXT_MS + 5000 },
+        { key: 'ended-scheduler', id: 'ended-scheduler', name: 'ended' },
+      ],
+    });
+
+    const all = await points('bullmq.job_scheduler.next_run.timestamp');
+
+    assert.deepEqual(pointFor(all, { queue: 'sweeps', scheduler: 'recurring-scheduler' })?.attributes, {
+      queue: 'sweeps',
+      scheduler: 'recurring-scheduler',
+      job_name: 'execute-recurring',
+    });
+    assert.equal(pointFor(all, { queue: 'sweeps', scheduler: 'recurring-scheduler' })?.value, NEXT_MS / 1000);
+    assert.equal(pointFor(all, { queue: 'sweeps', scheduler: 'legacy-key', job_name: 'timeout' })?.value, NEXT_MS / 1000 + 5);
+    assert.equal(pointFor(all, { queue: 'sweeps', scheduler: 'ended-scheduler' }), undefined);
+  });
+
+  it('reports only the job counts of a queue that cannot list its schedulers', async () => {
+    observeQueue(fakeQueue('plain', { waiting: 2, active: 0, delayed: 0, prioritized: 0, paused: 0 }));
+
+    assert.equal(pointFor(await points('bullmq.job_scheduler.next_run.timestamp'), { queue: 'plain' }), undefined);
+    assert.equal(pointFor(await points('bullmq.queue.jobs'), { queue: 'plain', state: 'waiting' })?.value, 2);
+  });
+
+  it('skips the schedulers of a queue it cannot read, and still reports the others and the counts', async () => {
+    observeQueue({
+      ...fakeQueue('flaky', { waiting: 1, active: 0, delayed: 0, prioritized: 0, paused: 0 }),
+      getJobSchedulers: () => Promise.reject(new Error('connection lost')),
+    });
+    observeQueue({
+      ...fakeQueue('steady', {}),
+      getJobSchedulers: async () => [{ key: 'steady-scheduler', id: 'steady-scheduler', name: 'tick', next: NEXT_MS }],
+    });
+
+    const all = await points('bullmq.job_scheduler.next_run.timestamp');
+
+    assert.equal(pointFor(all, { queue: 'flaky' }), undefined);
+    assert.equal(pointFor(all, { queue: 'steady', scheduler: 'steady-scheduler' })?.value, NEXT_MS / 1000);
+    assert.equal(pointFor(await points('bullmq.queue.jobs'), { queue: 'flaky', state: 'waiting' })?.value, 1);
+  });
+});
+
 describe('observeWorker', () => {
   it('counts completed, retried and failed attempts, and records their durations', async () => {
     const worker = new FakeWorker('sync');
