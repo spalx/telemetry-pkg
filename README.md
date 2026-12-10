@@ -89,6 +89,7 @@ observeWorker(worker);
 | `bullmq.jobs.processed` | counter | `queue`, `job_name`, `outcome`: `completed`, `retried` (attempts left) or `failed` (last attempt) |
 | `bullmq.job.duration` | histogram, seconds, 10 ms to 30 min | as above |
 | `bullmq.job_scheduler.next_run.timestamp` | gauge, Unix seconds, read at each export | `queue`, `scheduler` (its id), `job_name` |
+| `bullmq.job_scheduler.last_run.timestamp` | gauge, Unix seconds, when a run ends | `queue`, `scheduler` (its id), `job_name`, `outcome`: `completed` or `failed` |
 | `redis.memory.used`, `redis.memory.max` | gauges, bytes; `max` 0 means no limit | `redis` |
 | `redis.keys.evicted` | counter | `redis` |
 
@@ -96,6 +97,11 @@ observeWorker(worker);
   BullMQ sets it when a worker takes the scheduler's current job, so a next run that stays in the past means no
   worker took it. A scheduler without a next run is left out. One removed while the process runs keeps its last
   next run until the process restarts (the SDK keeps an observed value), so it reads as overdue too.
+- **A job scheduler's latest run** is recorded by `observeWorker` for a job with a `repeatJobKey`, as BullMQ gives
+  every job a scheduler creates: its end time, once for `completed` and once for `failed`. A failed attempt with
+  attempts left hasn't ended the run, so it records nothing. A latest `failed` newer than the latest `completed`
+  means the scheduler's last run failed. Each value is exported until the process ends; a restart starts empty, so
+  read it over a time range.
 - **Failures are counted as they happen,** so they're counted even when failed jobs are removed from
   Redis at once.
 - **`observeRedis` is idempotent by name,** so every queue sharing one Redis can call it.

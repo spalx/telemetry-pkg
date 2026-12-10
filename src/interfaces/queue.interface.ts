@@ -16,9 +16,13 @@ export interface ObservableQueue {
   getJobSchedulers?(): Promise<JobSchedulerInfo[]>;
 }
 
-/** What a finished job attempt carries, such as a BullMQ `Job`. Times are epoch milliseconds. */
+/**
+ * What a finished job attempt carries, such as a BullMQ `Job`. Times are epoch milliseconds. `repeatJobKey` is the id of
+ * the job scheduler that created the job, if one did.
+ */
 export interface FinishedJob {
   readonly name: string;
+  readonly repeatJobKey?: string;
   readonly attemptsMade: number;
   readonly opts: { readonly attempts?: number };
   readonly processedOn?: number;

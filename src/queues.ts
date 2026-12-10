@@ -1,4 +1,4 @@
-import type { Counter, Histogram, ObservableGauge } from '@opentelemetry/api';
+import type { Counter, Gauge, Histogram, ObservableGauge } from '@opentelemetry/api';
 import { JOB_DURATION_BUCKETS_SECONDS, METER_NAME, QUEUE_STATES } from './constants/queue.constants';
 import type {
   FinishedJob,
@@ -15,6 +15,7 @@ let queueJobsGauge: ObservableGauge | undefined;
 let schedulerNextRunGauge: ObservableGauge | undefined;
 let jobsProcessedCounter: Counter | undefined;
 let jobDurationHistogram: Histogram | undefined;
+let schedulerLastRunGauge: Gauge | undefined;
 
 function getQueueJobsGauge(): ObservableGauge {
   queueJobsGauge ??= otelApi().metrics.getMeter(METER_NAME).createObservableGauge('bullmq.queue.jobs', {
@@ -99,11 +100,27 @@ function record(queue: string, job: FinishedJob, outcome: JobOutcome): void {
   if (job.processedOn !== undefined) {
     jobDurationHistogram.record(((job.finishedOn ?? Date.now()) - job.processedOn) / 1000, attributes);
   }
+  // A retried attempt hasn't ended its run. The SDK keeps exporting each value until the process ends.
+  if (job.repeatJobKey && outcome !== 'retried') {
+    schedulerLastRunGauge ??= meter.createGauge('bullmq.job_scheduler.last_run.timestamp', {
+      description: "When a job scheduler's latest run ended, per outcome, in Unix time",
+      unit: 's',
+    });
+    schedulerLastRunGauge.record((job.finishedOn ?? Date.now()) / 1000, {
+      queue,
+      scheduler: job.repeatJobKey,
+      job_name: job.name,
+      outcome,
+    });
+  }
 }
 
 /**
  * Counts every finished attempt as `bullmq.jobs.processed` {queue, job_name, outcome}, and its duration as
- * `bullmq.job.duration`. A failed attempt with attempts left is `retried`; the last one is `failed`.
+ * `bullmq.job.duration`. A failed attempt with attempts left is `retried`; the last one is `failed`. A job a job
+ * scheduler created (one with a `repeatJobKey`) also has its run's end recorded as
+ * `bullmq.job_scheduler.last_run.timestamp` {queue, scheduler, job_name, outcome}, in seconds, when it completes or
+ * fails its last attempt.
  */
 export function observeWorker(worker: ObservableWorker): void {
   if (!isTelemetryEnabled()) {

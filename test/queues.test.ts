@@ -170,6 +170,70 @@ describe('observeWorker', () => {
     assert.ok(retried.sum >= 1, 'a retried attempt without finishedOn lasts until now');
   });
 
+  it("records when each scheduler's latest run ended, per outcome, in seconds", async () => {
+    const worker = new FakeWorker('sweeps');
+    observeWorker(worker);
+    const ended = Date.UTC(2026, 11, 10, 10, 0);
+    const scheduled = { name: 'execute-recurring', repeatJobKey: 'recurring-scheduler', opts: { attempts: 1 } };
+
+    worker.emit('completed', { ...scheduled, attemptsMade: 1, finishedOn: ended });
+    worker.emit('failed', { ...scheduled, attemptsMade: 1, finishedOn: ended + 1800000 }, new Error('gateway down'));
+    worker.emit('completed', { ...scheduled, attemptsMade: 1, finishedOn: ended + 3600000 });
+
+    const all = await points('bullmq.job_scheduler.last_run.timestamp');
+    assert.deepEqual(pointFor(all, { queue: 'sweeps', outcome: 'completed' })?.attributes, {
+      queue: 'sweeps',
+      scheduler: 'recurring-scheduler',
+      job_name: 'execute-recurring',
+      outcome: 'completed',
+    });
+    assert.equal(pointFor(all, { queue: 'sweeps', outcome: 'completed' })?.value, ended / 1000 + 3600);
+    assert.equal(pointFor(all, { queue: 'sweeps', outcome: 'failed' })?.value, ended / 1000 + 1800);
+  });
+
+  it('keeps reporting both values at later exports, with no new run', async () => {
+    const worker = new FakeWorker('daily');
+    observeWorker(worker);
+    const ended = Date.UTC(2026, 11, 10, 3, 0);
+    const report = { name: 'report', repeatJobKey: 'report-scheduler', attemptsMade: 1, opts: {} };
+    worker.emit('completed', { ...report, finishedOn: ended - 86400000 });
+    worker.emit('failed', { ...report, finishedOn: ended }, new Error('x'));
+    await points('bullmq.job_scheduler.last_run.timestamp');
+
+    const later = await points('bullmq.job_scheduler.last_run.timestamp');
+
+    assert.equal(pointFor(later, { queue: 'daily', outcome: 'completed' })?.value, ended / 1000 - 86400);
+    assert.equal(pointFor(later, { queue: 'daily', outcome: 'failed' })?.value, ended / 1000);
+  });
+
+  it('records a failed run only once its attempts are spent, and never a job no scheduler created', async () => {
+    const worker = new FakeWorker('counts');
+    observeWorker(worker);
+    const ended = Date.UTC(2026, 11, 10, 4, 0);
+    const retrying = { name: 'daily-counts', repeatJobKey: 'counts-scheduler', opts: { attempts: 3 } };
+
+    worker.emit('failed', { ...retrying, attemptsMade: 1, finishedOn: ended }, new Error('deadlock'));
+    worker.emit('completed', { ...retrying, attemptsMade: 2, finishedOn: ended + 60000 });
+    worker.emit('failed', { name: 'by-hand', attemptsMade: 1, opts: {}, finishedOn: ended }, new Error('x'));
+    worker.emit('completed', { name: 'by-hand', attemptsMade: 1, opts: {}, finishedOn: ended });
+
+    const all = await points('bullmq.job_scheduler.last_run.timestamp');
+    assert.equal(pointFor(all, { queue: 'counts', outcome: 'failed' }), undefined);
+    assert.equal(pointFor(all, { queue: 'counts', scheduler: 'counts-scheduler', outcome: 'completed' })?.value, ended / 1000 + 60);
+    assert.equal(pointFor(all, { queue: 'counts', job_name: 'by-hand' }), undefined);
+  });
+
+  it('records now for a run without an end time', async () => {
+    const worker = new FakeWorker('untimed');
+    observeWorker(worker);
+    const before = Date.now() / 1000;
+
+    worker.emit('completed', { name: 'tick', repeatJobKey: 'tick-scheduler', attemptsMade: 1, opts: {} });
+
+    const value = pointFor(await points('bullmq.job_scheduler.last_run.timestamp'), { queue: 'untimed' })?.value as number;
+    assert.ok(value >= before && value <= Date.now() / 1000);
+  });
+
   it('ignores a failure event without a job', async () => {
     const worker = new FakeWorker('orphans');
     observeWorker(worker);
