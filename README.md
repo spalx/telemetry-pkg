@@ -37,9 +37,13 @@ startTelemetry(process.env, { ignoredIncomingPaths: ['/health', '/ready'] });
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | Collector base URL, e.g. `http://otel-collector:4318`. Telemetry is off when unset or empty. |
 | `OTEL_SERVICE_NAME` | The `service.name` every span and metric carries. |
 | `OTEL_SDK_DISABLED` | `true` turns telemetry off even when an endpoint is set. |
+| `OTEL_METRIC_EXPORT_INTERVAL` | Milliseconds between metric exports. Default `60000`. |
+| `OTEL_METRIC_EXPORT_TIMEOUT` | Milliseconds before a metric export is given up. Default `30000`, and never more than the interval. |
 
-The SDK reads the rest of the standard `OTEL_*` variables (resource attributes, batch sizes, export
-interval and so on). When telemetry is off, the SDK is not even loaded.
+These five are read from the env passed to `startTelemetry`, which is `process.env` by default. A
+metric value that isn't a number above zero is ignored. The SDK reads the rest of the standard
+`OTEL_*` variables (resource attributes, batch sizes and so on) from `process.env`. When telemetry is
+off, the SDK is not even loaded.
 
 ---
 
@@ -58,8 +62,9 @@ interval and so on). When telemetry is off, the SDK is not even loaded.
 
 Export failures are silent and never affect the service; set `OTEL_LOG_LEVEL=debug` to see them.
 Spans that can't be delivered are dropped once the SDK's bounded queue is full. On `SIGTERM` or
-`SIGINT` the queued telemetry is flushed. If nothing else handles the signal, it is raised again
-afterwards, so the process still exits.
+`SIGINT` the queued telemetry is flushed. If the application handles the signal too, it decides when
+the process exits. If nothing else handles it, the process exits after the flush with code 128 plus
+the signal's number (143 for `SIGTERM`, 130 for `SIGINT`), also as PID 1 in a container.
 
 ## Queues and Redis
 

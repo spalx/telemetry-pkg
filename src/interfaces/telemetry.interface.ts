@@ -6,3 +6,8 @@ export interface TelemetryOptions {
 export interface Telemetry {
   shutdown(): Promise<void>;
 }
+
+export interface MetricExportOptions {
+  exportIntervalMillis: number;
+  exportTimeoutMillis: number;
+}

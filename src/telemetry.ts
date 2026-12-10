@@ -1,7 +1,8 @@
 import type { IncomingMessage } from 'node:http';
 import type { NodeSDK } from '@opentelemetry/sdk-node';
 import { DEFAULT_IGNORED_INCOMING_PATHS } from './constants/telemetry.constants';
-import type { Telemetry, TelemetryOptions } from './interfaces/telemetry.interface';
+import type { MetricExportOptions, Telemetry, TelemetryOptions } from './interfaces/telemetry.interface';
+import { metricExportOptions } from './metric-export';
 import { flushOnShutdownSignals } from './shutdown';
 
 export function isTelemetryEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
@@ -22,13 +23,23 @@ export function startTelemetry(
   }
 
   // Loaded only here, so a process with telemetry off never loads the SDK.
-  const sdk = createSdk(endpoint, env.OTEL_SERVICE_NAME, options.ignoredIncomingPaths ?? DEFAULT_IGNORED_INCOMING_PATHS);
+  const sdk = createSdk(
+    endpoint,
+    env.OTEL_SERVICE_NAME,
+    metricExportOptions(env),
+    options.ignoredIncomingPaths ?? DEFAULT_IGNORED_INCOMING_PATHS,
+  );
   sdk.start();
   flushOnShutdownSignals(sdk);
   return sdk;
 }
 
-function createSdk(endpointBase: string, serviceName: string | undefined, ignoredIncomingPaths: string[]): NodeSDK {
+function createSdk(
+  endpointBase: string,
+  serviceName: string | undefined,
+  metricExport: MetricExportOptions,
+  ignoredIncomingPaths: string[],
+): NodeSDK {
   const { NodeSDK } = require('@opentelemetry/sdk-node') as typeof import('@opentelemetry/sdk-node');
   const { OTLPTraceExporter } =
     require('@opentelemetry/exporter-trace-otlp-proto') as typeof import('@opentelemetry/exporter-trace-otlp-proto');
@@ -65,7 +76,10 @@ function createSdk(endpointBase: string, serviceName: string | undefined, ignore
     traceExporter: new OTLPTraceExporter({ url: `${endpoint}/v1/traces` }),
     logRecordProcessors: [new BatchLogRecordProcessor({ exporter: new OTLPLogExporter({ url: `${endpoint}/v1/logs` }) })],
     metricReaders: [
-      new PeriodicExportingMetricReader({ exporter: new OTLPMetricExporter({ url: `${endpoint}/v1/metrics` }) }),
+      new PeriodicExportingMetricReader({
+        exporter: new OTLPMetricExporter({ url: `${endpoint}/v1/metrics` }),
+        ...metricExport,
+      }),
     ],
     instrumentations: [
       new HttpInstrumentation({
