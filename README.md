@@ -94,7 +94,8 @@ observeWorker(worker);
 
 - **A job scheduler's next run** is reported for a queue that has `getJobSchedulers()`, as BullMQ's `Queue` does.
   BullMQ sets it when a worker takes the scheduler's current job, so a next run that stays in the past means no
-  worker took it. A scheduler without a next run is left out.
+  worker took it. A scheduler without a next run is left out. One removed while the process runs keeps its last
+  next run until the process restarts (the SDK keeps an observed value), so it reads as overdue too.
 - **Failures are counted as they happen,** so they're counted even when failed jobs are removed from
   Redis at once.
 - **`observeRedis` is idempotent by name,** so every queue sharing one Redis can call it.

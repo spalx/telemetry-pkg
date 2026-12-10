@@ -105,6 +105,21 @@ describe('observeQueue job schedulers', () => {
     assert.equal(pointFor(all, { queue: 'sweeps', scheduler: 'ended-scheduler' }), undefined);
   });
 
+  it('keeps reporting a removed scheduler at its last next run, so it reads as overdue until the process restarts', async () => {
+    let schedulers = [
+      { key: 'staying', id: 'staying', name: 'stay', next: NEXT_MS },
+      { key: 'removed', id: 'removed', name: 'gone', next: NEXT_MS },
+    ];
+    observeQueue({ ...fakeQueue('shrinking', {}), getJobSchedulers: async () => schedulers });
+    await points('bullmq.job_scheduler.next_run.timestamp');
+
+    schedulers = [{ key: 'staying', id: 'staying', name: 'stay', next: NEXT_MS + 60000 }];
+    const all = await points('bullmq.job_scheduler.next_run.timestamp');
+
+    assert.equal(pointFor(all, { queue: 'shrinking', scheduler: 'staying' })?.value, NEXT_MS / 1000 + 60);
+    assert.equal(pointFor(all, { queue: 'shrinking', scheduler: 'removed' })?.value, NEXT_MS / 1000);
+  });
+
   it('reports only the job counts of a queue that cannot list its schedulers', async () => {
     observeQueue(fakeQueue('plain', { waiting: 2, active: 0, delayed: 0, prioritized: 0, paused: 0 }));
 
