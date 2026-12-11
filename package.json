@@ -1,6 +1,6 @@
 {
   "name": "@spalx/telemetry-pkg",
-  "version": "1.4.0",
+  "version": "1.5.0",
   "description": "Starts OpenTelemetry tracing, metrics and logs for a Node service, configured from the standard OTEL_* variables.",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
@@ -12,10 +12,12 @@
     "./register": {
       "types": "./dist/register.d.ts",
       "default": "./dist/register.js"
-    }
+    },
+    "./register.mjs": "./register.mjs"
   },
   "files": [
-    "dist"
+    "dist",
+    "register.mjs"
   ],
   "scripts": {
     "build": "tsc",
@@ -27,10 +29,13 @@
     "@opentelemetry/exporter-logs-otlp-proto": "0.302.0",
     "@opentelemetry/exporter-metrics-otlp-proto": "0.302.0",
     "@opentelemetry/exporter-trace-otlp-proto": "0.302.0",
+    "@opentelemetry/instrumentation": "0.302.0",
     "@opentelemetry/instrumentation-express": "0.74.1",
     "@opentelemetry/instrumentation-http": "0.302.0",
     "@opentelemetry/instrumentation-ioredis": "0.74.1",
     "@opentelemetry/instrumentation-kafkajs": "0.35.1",
+    "@opentelemetry/instrumentation-mongodb": "0.79.1",
+    "@opentelemetry/instrumentation-mongoose": "0.72.1",
     "@opentelemetry/instrumentation-pg": "0.79.1",
     "@opentelemetry/instrumentation-runtime-node": "0.39.1",
     "@opentelemetry/instrumentation-undici": "0.36.1",
@@ -38,10 +43,15 @@
     "@opentelemetry/sdk-logs": "3.1.2",
     "@opentelemetry/sdk-metrics": "3.1.2",
     "@opentelemetry/sdk-node": "0.302.0",
-    "@opentelemetry/winston-transport": "0.35.0"
+    "@opentelemetry/winston-transport": "0.35.0",
+    "import-in-the-middle": "3.7.1"
   },
   "devDependencies": {
+    "@types/express": "^5.0.6",
     "@types/node": "^26.6.6",
+    "express": "^5.3.0",
+    "mongodb": "7.10.0",
+    "mongoose": "9.13.4",
     "typescript": "^6.0.3",
     "winston": "3.18.3"
   }

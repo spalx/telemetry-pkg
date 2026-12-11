@@ -58,6 +58,10 @@ function createSdk(
     require('@opentelemetry/instrumentation-undici') as typeof import('@opentelemetry/instrumentation-undici');
   const { PgInstrumentation } =
     require('@opentelemetry/instrumentation-pg') as typeof import('@opentelemetry/instrumentation-pg');
+  const { MongoDBInstrumentation } =
+    require('@opentelemetry/instrumentation-mongodb') as typeof import('@opentelemetry/instrumentation-mongodb');
+  const { MongooseInstrumentation } =
+    require('@opentelemetry/instrumentation-mongoose') as typeof import('@opentelemetry/instrumentation-mongoose');
   const { IORedisInstrumentation } =
     require('@opentelemetry/instrumentation-ioredis') as typeof import('@opentelemetry/instrumentation-ioredis');
   const { KafkaJsInstrumentation } =
@@ -88,6 +92,8 @@ function createSdk(
       new ExpressInstrumentation(),
       new UndiciInstrumentation(),
       new PgInstrumentation(),
+      new MongoDBInstrumentation(),
+      new MongooseInstrumentation(),
       new IORedisInstrumentation(),
       new KafkaJsInstrumentation(),
       new RuntimeNodeInstrumentation(),

@@ -17,6 +17,14 @@ import express from 'express';
 // ...
 ```
 
+That works in a service compiled to CommonJS. In an ES module service, a module's imports are bound before its
+first line runs, so start Node with the ESM entry instead. It registers the loader hook the instrumentations need
+to patch imported libraries, then starts telemetry:
+
+```sh
+node --import @spalx/telemetry-pkg/register.mjs dist/main.js
+```
+
 Or start it yourself, for example with other options:
 
 ```ts
@@ -50,7 +58,7 @@ off, the SDK is not even loaded.
 ## What it records
 
 - **Traces:** incoming and outgoing HTTP (`http`, `express`, `fetch`/`undici`), PostgreSQL (`pg`),
-  Redis (`ioredis`) and Kafka (`kafkajs`). Trace context propagates over HTTP headers and Kafka
+  MongoDB (`mongodb`, and `mongoose` operations), Redis (`ioredis`) and Kafka (`kafkajs`). Trace context propagates over HTTP headers and Kafka
   message headers.
 - **Metrics:** Node.js runtime (event loop, heap, garbage collection) and HTTP request durations,
   exported every 60 seconds by default.
