@@ -33,6 +33,11 @@ import { startTelemetry } from '@spalx/telemetry-pkg';
 startTelemetry(process.env, { ignoredIncomingPaths: ['/health', '/ready'] });
 ```
 
+| Option | Effect |
+|---|---|
+| `ignoredIncomingPaths` | Incoming request paths that make no span, matched without the query string. Default `['/health']`. |
+| `expressMiddlewareSpans` | `false` records no span for an Express middleware (`cors`, `json`, a logger, …). The HTTP span, router spans and request handler spans stay. Default `true`. |
+
 `startTelemetry` returns the running SDK, or `undefined` when telemetry is off.
 `flushTelemetry(telemetry)` sends what is still queued and stops it, and never throws.
 
@@ -67,6 +72,8 @@ off, the SDK is not even loaded.
   to its own transports is unchanged: no trace ids are added to them.
 - Incoming requests to `/health` make no span by default; pass `ignoredIncomingPaths` to change
   that list.
+- Every Express middleware makes a span of its own by default, so a request through eight middlewares
+  carries eight spans before its handler. Pass `expressMiddlewareSpans: false` to leave them out.
 
 Export failures are silent and never affect the service; set `OTEL_LOG_LEVEL=debug` to see them.
 Spans that can't be delivered are dropped once the SDK's bounded queue is full. On `SIGTERM` or

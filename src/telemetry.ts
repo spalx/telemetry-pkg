@@ -28,6 +28,7 @@ export function startTelemetry(
     env.OTEL_SERVICE_NAME,
     metricExportOptions(env),
     options.ignoredIncomingPaths ?? DEFAULT_IGNORED_INCOMING_PATHS,
+    options.expressMiddlewareSpans ?? true,
   );
   sdk.start();
   flushOnShutdownSignals(sdk);
@@ -39,6 +40,7 @@ function createSdk(
   serviceName: string | undefined,
   metricExport: MetricExportOptions,
   ignoredIncomingPaths: string[],
+  expressMiddlewareSpans: boolean,
 ): NodeSDK {
   const { NodeSDK } = require('@opentelemetry/sdk-node') as typeof import('@opentelemetry/sdk-node');
   const { OTLPTraceExporter } =
@@ -52,7 +54,7 @@ function createSdk(
   const { BatchLogRecordProcessor } = require('@opentelemetry/sdk-logs') as typeof import('@opentelemetry/sdk-logs');
   const { HttpInstrumentation } =
     require('@opentelemetry/instrumentation-http') as typeof import('@opentelemetry/instrumentation-http');
-  const { ExpressInstrumentation } =
+  const { ExpressInstrumentation, ExpressLayerType } =
     require('@opentelemetry/instrumentation-express') as typeof import('@opentelemetry/instrumentation-express');
   const { UndiciInstrumentation } =
     require('@opentelemetry/instrumentation-undici') as typeof import('@opentelemetry/instrumentation-undici');
@@ -89,7 +91,7 @@ function createSdk(
       new HttpInstrumentation({
         ignoreIncomingRequestHook: (request: IncomingMessage) => ignored.has(pathOf(request.url)),
       }),
-      new ExpressInstrumentation(),
+      new ExpressInstrumentation(expressMiddlewareSpans ? {} : { ignoreLayersType: [ExpressLayerType.MIDDLEWARE] }),
       new UndiciInstrumentation(),
       new PgInstrumentation(),
       new MongoDBInstrumentation(),
